@@ -135,6 +135,20 @@ except Exception as e:
     raise CreateException(f"Error creating entity: {e}") from e
 ```
 
+## Alembic — gotchas
+
+**Renames are not detected by autogenerate.** If you rename a model field, Alembic sees it as a `DROP` + `ADD` (data loss). Edit the generated migration manually:
+
+```python
+def upgrade() -> None:
+    op.alter_column("products", "old_name", new_column_name="new_name")
+
+def downgrade() -> None:
+    op.alter_column("products", "new_name", new_column_name="old_name")
+```
+
+**New tables require the model to be imported in `app/models/__init__.py`.** Alembic uses `SQLModel.metadata` which only knows about models that have been imported. If the import is missing, `--autogenerate` produces an empty migration.
+
 ## File structure
 
 ```

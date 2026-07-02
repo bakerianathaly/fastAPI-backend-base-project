@@ -17,6 +17,13 @@ Patterns and standards that keep the codebase consistent.
 - **Imports**: stdlib → third-party → local. Always absolute from project root (`from app.db.sessions import get_db`, never relative).
 - **Constants** in use cases as class attributes: `MIN_STOCK = 0`, `MAX_STOCK = 10000`, `MIN_PRICE = Decimal("0.01")`.
 - **No comments** except when the *why* is non-obvious. Never comment what the code does.
+- **`model_dump(exclude_unset=True)` for partial updates** — always use this in the update use case. Without it, all `Optional` fields default to `None` and would overwrite existing DB values with `None` even if the client didn't send them:
+  ```python
+  fields = data.model_dump(exclude_unset=True)  # only fields the client actually sent
+  for field, value in fields.items():
+      setattr(entity, field, value)
+  ```
+- **Never name a method after a Python builtin** (`list`, `dict`, `set`, `type`, etc.). When a class defines a method named `list`, it shadows the builtin inside the class scope and breaks type annotations like `-> list[Entity]` at definition time. Use descriptive names: `get_all`, `get_by_id`, `search_by_name`.
 
 ## Tests
 
@@ -65,6 +72,39 @@ with patch.object(repo.db, "commit", new_callable=AsyncMock, side_effect=SQLAlch
         await repo.create(data)
 ```
 
+### 204 response with `response_model`
+
+To return a 204 no-content response from an endpoint that has a declared `response_model`, return `Response(status_code=204)` directly — FastAPI skips serialization for `Response` subclasses. The return type annotation must be `Response | APIResponse[T]`:
+
+```python
+@router.get("/{entity_id}", response_model=APIResponse[EntityResponse])
+async def get_entity(entity_id: UUID, ...) -> Response | APIResponse[EntityResponse]:
+    entity = await service.get.get_by_id(entity_id)
+    if not entity:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return APIResponse(success=True, message="...", outcome=[entity])
+```
+
+Returning `None` or raising an `HTTPException(404)` would not produce the same behavior.
+
+### asyncpg gotcha — no parameters in `DO $$` blocks
+
+`asyncpg` does **not** support bound parameters (`:param`) inside PL/pgSQL procedural blocks (`DO $$...$$`). Parameters are only supported in `SELECT`, `INSERT`, `UPDATE`, `DELETE`, and `VALUES` statements.
+
+If you need to use a dynamic value inside a `DO $$` block (e.g. schema name in the TRUNCATE cleanup), embed it directly as an f-string:
+
+```python
+# Wrong — asyncpg raises InterfaceError: the server expects 0 arguments
+stmt = text("DO $$ BEGIN ... WHERE schemaname = :schema ... END $$;")
+await session.execute(stmt, {"schema": SCHEMA_NAME})
+
+# Correct — embed the value directly
+stmt = text(f"DO $$ BEGIN ... WHERE schemaname = '{SCHEMA_NAME}' ... END $$;")
+await session.execute(stmt)
+```
+
+This is safe when the value comes from config (not user input).
+
 ## Dev commands
 
 ```bash
@@ -89,14 +129,26 @@ uv run alembic downgrade -1
 
 > `.dockerignore` excludes `.venv`. Docker always builds its own Linux venv during image build — never mount or copy the local one into the container.
 
+> **Python version is pinned to 3.12** via `.python-version` at the project root. Do not delete this file. Without it, `uv` may pick up a newer Python (e.g. 3.14) that is incompatible with `pydantic-core`, causing the venv build to fail. If you need to recreate it: `echo "3.12" > .python-version`.
+
 ## Adding a new entity — checklist
 
 1. `app/models/<entity>.py` — 4 classes: `Entity`, `EntityCreate`, `EntityUpdate`, `EntityResponse`. Include `created_at` / `updated_at` following the timestamp pattern in ARCHITECTURE.md
-2. `app/repositories/<entity>_repository.py` — CRUD methods
-3. `app/services/<entity>/` — facade + use case files
-4. `app/api/deps.py` — add `EntityDeps`
-5. `app/api/<entity>.py` — router with endpoints
-6. `app/main.py` — include router
-7. `app/exceptions.py` — add entity-specific exceptions if needed
-8. `alembic/` — generate and apply migration
-9. `tests/repositories/` + `tests/services/` — test files
+2. `app/models/__init__.py` — **import the DB model class here** so Alembic can detect it:
+   ```python
+   from app.models.entity import Entity
+   __all__ = ["Product", "Entity"]
+   ```
+   Without this import, `alembic revision --autogenerate` will not see the new table.
+3. `app/repositories/<entity>_repository.py` — CRUD methods
+4. `app/services/<entity>/` — facade + use case files
+5. `app/api/deps.py` — add `EntityDeps`
+6. `app/api/<entity>.py` — router with endpoints
+7. `app/main.py` — include router
+8. `app/exceptions.py` — add entity-specific exceptions if needed
+9. `alembic/` — generate and apply migration:
+   ```bash
+   uv run alembic revision --autogenerate -m "add entity table"
+   uv run alembic upgrade head
+   ```
+10. `tests/repositories/` + `tests/services/` — test files
