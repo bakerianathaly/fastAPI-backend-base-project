@@ -33,8 +33,27 @@ uv run pytest tests/ --cov=app
 - Test methods: `test_create_entity_success`, `test_create_entity_duplicate`, `test_create_entity_invalid_price`.
 - Use `pytest.raises` for expected exceptions; verify the message with `assert "field" in str(exc.value).lower()`.
 
+### Prerequisites
+
+Tests connect directly to `TEST_DATABASE_URL` — they are **completely independent of Docker**. Whether the `db` container in `docker-compose.local.yml` is running or commented out makes no difference. The tests work as long as `TEST_DATABASE_URL` points to any reachable PostgreSQL instance (local, Docker, or remote).
+
+Add `TEST_DATABASE_URL` to `.env` pointing to a dedicated test database and create it once:
+
+```bash
+psql -U postgres -c "CREATE DATABASE dbname_test;"
+```
+
+```env
+TEST_DATABASE_URL=postgresql://user:password@localhost:5432/dbname_test
+```
+
 ### Fixtures (`conftest.py`)
-SQLite in-memory, recreated per test. Chain: `db_session → repo → service → entity_data`.
+
+Real PostgreSQL, isolated per test via TRUNCATE. Chain: `db_engine → db_session → repo → service → entity_data`.
+
+- `db_engine`: creates async engine, runs `SQLModel.metadata.create_all`, disposes after test.
+- `db_session`: opens session, yields, then **TRUNCATES all tables** (except `alembic_version`) with `RESTART IDENTITY CASCADE`.
+- Uses `pytest_asyncio.fixture(loop_scope="function", scope="function")` and `async_sessionmaker`.
 
 ### Simulating DB errors
 ```python

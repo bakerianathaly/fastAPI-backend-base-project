@@ -12,6 +12,7 @@ API_PREFIX = "/api/v1"
 
 DATABASE_URL = config("DATABASE_URL", cast=str)
 SCHEMA_NAME = config("SCHEMA_NAME", cast=str)
+TEST_DATABASE_URL = config("TEST_DATABASE_URL", cast=str)
 
 ALLOWED_ORIGINS: list[str] = ["*"]
 ALLOWED_METHODS: list[str] = ["*"]

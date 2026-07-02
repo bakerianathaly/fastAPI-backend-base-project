@@ -33,6 +33,7 @@
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (for local development without Docker)
 - Python 3.12 (managed automatically by uv)
+- PostgreSQL 16 — required for both the application and the test suite
 
 ---
 
@@ -153,7 +154,17 @@ uv run alembic current
 
 ## 🧪 Tests
 
-Tests run against an in-memory SQLite database — no external services needed.
+Tests run against a **dedicated PostgreSQL database** — same engine as production.
+
+**Setup (once):**
+
+```bash
+# 1. Create the test database
+psql -U postgres -c "CREATE DATABASE dbname_test;"
+
+# 2. Add TEST_DATABASE_URL to your .env
+TEST_DATABASE_URL=postgresql://user:password@localhost:5432/dbname_test
+```
 
 ```bash
 # Run all tests
